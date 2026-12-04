@@ -10,6 +10,7 @@ struct ImGuiPreviewResult
     bool open;
     bool cameraControlsChanged;
     bool imageParametersChanged;
+    bool depthModeChanged;
 };
 
 class ImGuiPreview
@@ -32,6 +33,7 @@ public:
         int& frameRate,
         int& alpha,
         float& gamma,
+        bool& denseDepthMode,
         const std::vector<std::string>& analogGainNames,
         cv::Rect& roi,
         bool& roiEnabled,

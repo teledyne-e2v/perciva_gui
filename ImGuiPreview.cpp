@@ -558,6 +558,7 @@ ImGuiPreviewResult ImGuiPreview::Render(
     int& frameRate,
     int& alpha,
     float& gamma,
+    bool& denseDepthMode,
     const std::vector<std::string>& analogGainNames,
     cv::Rect& roi,
     bool& roiEnabled,
@@ -566,7 +567,7 @@ ImGuiPreviewResult ImGuiPreview::Render(
     int roiScale)
 {
     Impl& state = *impl_;
-    ImGuiPreviewResult result = { state.running, false, false };
+    ImGuiPreviewResult result = { state.running, false, false, false };
     if (!state.initialized || !state.running)
     {
         result.open = false;
@@ -666,6 +667,18 @@ ImGuiPreviewResult ImGuiPreview::Render(
 
     ImGui::BeginChild("Camera controls", ImVec2(state.controlsWidth, contentHeight), true);
     ImGui::TextUnformatted("Camera");
+    const char* depthModes[] = { "Sparse depth", "Dense depth" };
+    int selectedDepthMode = denseDepthMode ? 1 : 0;
+    if (ImGui::Combo("Depth mode", &selectedDepthMode, depthModes, 2))
+    {
+        denseDepthMode = selectedDepthMode == 1;
+        result.depthModeChanged = true;
+        state.AddLog(
+            "Depth mode change requested: " +
+            std::string(denseDepthMode ? "Dense" : "Sparse") +
+            " (restarting video stream).");
+    }
+
     ImGui::SliderInt("Exposure (us)", &exposure, 0, 100000);
     if (ImGui::IsItemDeactivatedAfterEdit())
     {
@@ -710,13 +723,13 @@ ImGuiPreviewResult ImGuiPreview::Render(
 
     ImGui::Separator();
     ImGui::TextUnformatted("Image");
-    ImGui::SliderInt("Max depth", &maxDepth, 0, 2550);
+    ImGui::SliderInt("Max depth (mm)", &maxDepth, 0, 2550);
     if (ImGui::IsItemDeactivatedAfterEdit())
     {
         result.imageParametersChanged = true;
         state.AddLog("Maximum depth set to " + std::to_string(maxDepth) + ".");
     }
-    ImGui::SliderInt("Blend", &alpha, 0, 100);
+    ImGui::SliderInt("Blend (%)", &alpha, 0, 100);
     if (ImGui::IsItemDeactivatedAfterEdit())
     {
         result.imageParametersChanged = true;

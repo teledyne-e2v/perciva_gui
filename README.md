@@ -34,10 +34,12 @@ The depth ROI is outlined on the image. Click the first corner, move the pointer
 
 `Frame rate`: Camera frame rate in frames per second.
 
+`Depth mode`: Selects Sparse or Dense depth. Changing modes stops the video stream, applies the mode, and restarts the stream.
+
 `Gamma`: Camera gamma correction.
 
 `Max depth`: Sets the depth range used by the color map.
 
 `Blend`: Controls the depth overlay contribution; the demosaic image remains at full intensity.
 
-By default, the **Sparse depth** image is used. Change the `dense_depth` constant in the code to use **Dense depth** instead.
+The depth mode selector is initialized from the camera's current `RangeMode`.

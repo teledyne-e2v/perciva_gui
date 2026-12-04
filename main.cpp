@@ -36,7 +36,6 @@
 
 // application global parameters:
 constexpr int roi_scale = 4; // display scale factor: increase depth image size | adapt demosaic image to have the same size
-constexpr bool dense_depth = TRUE; // use dense depth mode for better depth quality, but slower frame rate
 constexpr int roi_size=30; // size of depth ROI in pixel
 
 using namespace Spinnaker;
@@ -341,8 +340,10 @@ int AcquireImages(CameraPtr pCam, INodeMap& nodeMap, INodeMap& nodeMapTLDevice, 
     float maxDepth, depth_th; 
     float alpha=0.5;
     float gamma;
+    bool denseDepthMode = false;
     ImGuiPreview preview;
     bool previewInitialized = false;
+    bool acquisitionActive = false;
     bool cameraControlsChanged = true;
     bool imageParametersChanged = true;
     cv::Mat colorImage;
@@ -367,6 +368,21 @@ int AcquireImages(CameraPtr pCam, INodeMap& nodeMap, INodeMap& nodeMapTLDevice, 
     fps_value = std::stoi(featureValue);
     ReadFeatureValue(pCam, "Gamma", featureValue);
     gamma = std::stof(featureValue);
+    if (!ReadFeatureValue(pCam, "RangeMode", featureValue))
+    {
+        bGrab = false;
+        return -1;
+    }
+    if (featureValue == "DenseDepth")
+    {
+        denseDepthMode = true;
+    }
+    else if (featureValue != "SparseDepth")
+    {
+        std::cerr << "Unsupported RangeMode value: " << featureValue << std::endl;
+        bGrab = false;
+        return -1;
+    }
 
     const auto renderPreview = [&]() {
         return preview.Render(
@@ -378,6 +394,7 @@ int AcquireImages(CameraPtr pCam, INodeMap& nodeMap, INodeMap& nodeMapTLDevice, 
             fps_value,
             alpha_value,
             gamma,
+            denseDepthMode,
             AnalgGain,
             roi,
             roiEnabled,
@@ -415,11 +432,10 @@ int AcquireImages(CameraPtr pCam, INodeMap& nodeMap, INodeMap& nodeMapTLDevice, 
 
         //config before streaming
         WriteFeatureValue(pCam, "FrameRate", std::to_string(15));
-        if(dense_depth) WriteFeatureValue(pCam, "RangeMode", "DenseDepth");
-        else WriteFeatureValue(pCam, "RangeMode", "SparseDepth");
 
         // Begin acquiring images
         pCam->BeginAcquisition();
+        acquisitionActive = true;
 
         //cout << "Acquiring images..." << endl;
 
@@ -613,31 +629,38 @@ int AcquireImages(CameraPtr pCam, INodeMap& nodeMap, INodeMap& nodeMapTLDevice, 
                         draw = colorImage.clone();
                     }
                 }
-                // if (!validDepthMask.empty())
-                // {
-                //     cv::resize(validDepthMask, validDepthMask, colorDepth.size(), 0, 0, cv::INTER_NEAREST);
-                // }
-                // draw = cv::Mat::zeros(colorImage.size(), colorImage.type());
-                // if (colorImage.size() == colorDepth.size()) {
-                //     cv::Mat blended;
-                //     cv::addWeighted(colorImage, 1.0, colorDepth, 1 - alpha, 0, blended);
-                //     if (validDepthMask.size() == colorDepth.size())
-                //     {
-                //         draw = colorImage.clone();
-                //         blended.copyTo(draw, validDepthMask);
-                //     }
-                //     else
-                //     {
-                //         draw = blended;
-                //     }
-                // }
-                // else {
-                //     draw = colorImage.clone();
-                // }
 
                 const ImGuiPreviewResult previewResult = renderPreview();
                 cameraControlsChanged = previewResult.cameraControlsChanged;
                 imageParametersChanged = previewResult.imageParametersChanged;
+                if (previewResult.depthModeChanged)
+                {
+                    const bool previousDenseDepthMode = !denseDepthMode;
+                    pCam->EndAcquisition();
+                    acquisitionActive = false;
+
+                    if (!WriteFeatureValue(
+                        pCam,
+                        "RangeMode",
+                        denseDepthMode ? "DenseDepth" : "SparseDepth"))
+                    {
+                        std::cerr << "Unable to apply the selected depth mode." << std::endl;
+                        denseDepthMode = previousDenseDepthMode;
+                        result = -1;
+                        bGrab = false;
+                    }
+                    else
+                    {
+                        colorImage.release();
+                        colorDepth.release();
+                        validDepthMask.release();
+                        draw.release();
+                        pCam->BeginAcquisition();
+                        acquisitionActive = true;
+                        std::cout << "Depth mode applied: "
+                                  << (denseDepthMode ? "Dense" : "Sparse") << std::endl;
+                    }
+                }
                 if (!previewResult.open)
                 {
                     std::cout << "Live preview stop" << std::endl;
@@ -653,8 +676,11 @@ int AcquireImages(CameraPtr pCam, INodeMap& nodeMap, INodeMap& nodeMapTLDevice, 
                 bGrab = false;
             }
         }
-        // End acquisition
-        pCam->EndAcquisition();
+        if (acquisitionActive)
+        {
+            pCam->EndAcquisition();
+            acquisitionActive = false;
+        }
     }
     catch (Spinnaker::Exception& e) {
         std::cout << "Spinnaker exception2 AcquireImages: " << e.what() << std::endl;

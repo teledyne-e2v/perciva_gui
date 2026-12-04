@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.10)
 
 # Project name and language
-project(PercivaDemo LANGUAGES CXX)
+project(PercivaGUI LANGUAGES CXX)
 
 # Set C++ standard
 set(CMAKE_CXX_STANDARD 17)
@@ -16,7 +16,7 @@ add_executable(${CMAKE_PROJECT_NAME}
 
 # Path to your OpenCV installation 
 set(OpenCV_DIR "C:/opencv/build/x64/vc16/lib") # Adjust this path
-set(Spinnaker_DIR "C:/Program Files/Teledyne/Spinnaker") # Adjust this path
+set(Spinnaker_DIR "C:/Work/Spinnaker") # Adjust this path
 
 
 # Include external libraries binary files

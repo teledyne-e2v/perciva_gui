@@ -377,7 +377,11 @@ int AcquireImages(CameraPtr pCam, INodeMap& nodeMap, INodeMap& nodeMapTLDevice, 
     int backDist_value = 1000;
     int depth_th_value = 0;  // threshold for object detection
     int maxDepth_value = 2550;
+    int alpha_value = 50;
+    int gamma_value = 100;
     float maxDepth, depth_th; 
+    float alpha=0.5;
+    float gamma=1.0;
 
     try {
         // Retrieve enumeration node from nodemap
@@ -420,20 +424,24 @@ int AcquireImages(CameraPtr pCam, INodeMap& nodeMap, INodeMap& nodeMapTLDevice, 
 
         const float fPointOfCloudInvalidValue = -1.0f; 
 
-        // create 3D image window out of the loop to add controls
-        cv::namedWindow("3D image");
-        cv::createTrackbar("Max Depth", "3D image", &maxDepth_value, 2550, change_param);
-        cv::createTrackbar("Mode", "3D image", &measMode_value, 1, change_param);
-        cv::createTrackbar("Depth th", "3D image", &depth_th_value, 2500, change_param);
-        cv::createTrackbar("Back dist", "3D image", &backDist_value, 2500, change_param);       
-        // cv::createTrackbar("Confidence threshold", "3D image", &confidence_value, 250, change_control);
-        setMouseCallback("3D image", mouseCallback3D, nullptr);
+        // create display window out of the loop to add controls
+        cv::namedWindow("Display");
+        cv::createTrackbar("Max Depth", "Display", &maxDepth_value, 2550, change_param);
+        // cv::createTrackbar("Mode", "Display", &measMode_value, 1, change_param);
+        // cv::createTrackbar("Depth th", "Display", &depth_th_value, 2500, change_param);
+        // cv::createTrackbar("Back dist", "Display", &backDist_value, 2500, change_param);       
+        cv::createTrackbar("Exposure", "Display", &exposure_value, 100000, change_control);
+        cv::createTrackbar("Again", "Display", &again_value, 14, change_control);
+        cv::createTrackbar("Fps", "Display", &fps_value, 15, change_control);
+        cv::createTrackbar("Alpha", "Display", &alpha_value, 100, change_param);
+        cv::createTrackbar("Gamma", "Display", &gamma_value, 200, change_control);
+        // cv::createTrackbar("Confidence threshold", "Display", &confidence_value, 250, change_control);
+        setMouseCallback("Display", mouseCallback3D, nullptr);
 
-        // create 2D image window out of the loop to add controls
-        cv::namedWindow("2D image");
-        cv::createTrackbar("Exposure", "2D image", &exposure_value, 100000, change_control);
-        cv::createTrackbar("Again", "2D image", &again_value, 14, change_control);
-        cv::createTrackbar("Fps", "2D image", &fps_value, 15, change_control);
+        //declare images for display
+        cv::Mat colorImage;
+        cv::Mat colorDepth;
+        
 
         // Acquire images until the user instructs us to stop.
         while (bGrab) {
@@ -447,14 +455,15 @@ int AcquireImages(CameraPtr pCam, INodeMap& nodeMap, INodeMap& nodeMapTLDevice, 
                 // WriteFeatureValue(pCam, "DisparityH_ConfidenceThreshold", std::to_string(confidence_th));
                 // WriteFeatureValue(pCam, "DisparityV_ConfidenceThreshold", std::to_string(confidence_th));
                 WriteFeatureValue(pCam, "FrameRate", std::to_string(fps_value));
+                WriteFeatureValue(pCam, "GammaCorrection", std::to_string(gamma_value/100.0));
                 bControl = false;
             }
-
+            // If a parameter changes, update the corresponding variables
             if(bParam)
             {
                 depth_th = depth_th_value / 10.0;
                 maxDepth = maxDepth_value / 10.0;
-
+                alpha = alpha_value / 100.0;
                 bParam = false;
             }
 
@@ -479,164 +488,175 @@ int AcquireImages(CameraPtr pCam, INodeMap& nodeMap, INodeMap& nodeMapTLDevice, 
                         size_t unSize = img->GetImageSize();
 
                         switch (img->GetPixelFormat()) {
-                        case PixelFormat_Mono8: {
+                            case PixelFormat_Mono8: {
 
-                            // std::cout << "u32Component="  << u32Component << " u32Part="  << u32Part << " PixelType=PvPixelMono8" << std::endl;
-                            if (!strSaveFolder.empty())
-                                WriteRawImage(strSaveFolder + "2DImage.raw", img->GetData(), unSize);
+                                // std::cout << "u32Component="  << u32Component << " u32Part="  << u32Part << " PixelType=PvPixelMono8" << std::endl;
+                                if (!strSaveFolder.empty())
+                                    WriteRawImage(strSaveFolder + "2DImage.raw", img->GetData(), unSize);
 
-                            cv::Mat mat((int)unHeight, (int)unWidth, CV_8UC1, img->GetData());
-                            cv::Mat color;
-                            cv::cvtColor(mat, color, cv::COLOR_GRAY2BGR);
+                                cv::Mat mat((int)unHeight, (int)unWidth, CV_8UC1, img->GetData()); 
+                                cv::cvtColor(mat, colorImage, cv::COLOR_GRAY2BGR);
 
-                            const uint32_t MAX_IMAGE_WIDTH = 1920;
-                            const uint32_t MAX_IMAGE_HEIGHT = 1080;
-
-                            if ((unWidth == MAX_IMAGE_WIDTH) && (unHeight == MAX_IMAGE_HEIGHT)) {
-                                cv::Mat draw;
-                                cv::resize(color, draw, cv::Size(color.size().width * roi_scale/ 4, color.size().height * roi_scale/ 4));
-                                cv::imshow("2D image", draw);
+                                break;
                             }
-                            else { // w=480  h=270  (binning x4)
-                                cv::imshow("2D image", color);
-                            }
-                            // Add some controls
-                            k = cv::waitKey(1);
-                            if(k == 'q' || k == 27)
-                            {
-                                std::cout << "Live preview stop" << std::endl;
-                                bGrab = false;
-                                bQuit = true;
-                            }
-                            break;
-                        }
-                        case PixelFormat_Coord3D_C16: {
-                            if (!strSaveFolder.empty())
-                                WriteRawImage(strSaveFolder + "3Ddepth16.raw", img->GetData(), unSize);
+                            case PixelFormat_Coord3D_C32f: { // this mode by default for depth image
+                                if (!strSaveFolder.empty())
+                                    WriteRawImage(strSaveFolder + "3dDepth32f.raw", img->GetData(), unSize);
 
-                            cv::Mat mat((int)unHeight, (int)unWidth, CV_16UC1, img->GetData());
-                            cv::Mat rescaledGray;
-                            cv::Mat colorMat;
+                                cv::Mat mat((int)unHeight, (int)unWidth, CV_32FC1, img->GetData());
 
-                            cv::Mat matFloat;
-                            const int fractionalBits = 4;
-                            const double fixedPointScale = static_cast<double>(1 << fractionalBits); // 2^4 = 16
-                            mat.convertTo(matFloat, CV_32FC1, 1.0 / fixedPointScale);
+                                // distance calculation into ROI
+                                cv::Mat depth_cropped = mat(roi);
+                                float m = cv::mean(depth_cropped, depth_cropped <maxDepth)[0];
+                                // std::cout << "Mean: " << m << "\n";
 
-                            // rescaled [0:250] cm to [0:255] for color map
-                            matFloat.convertTo(rescaledGray, CV_8UC1, 255.f / 250.f);
-                            cv::applyColorMap(rescaledGray, colorMat, COLORMAP);
-                            cv::cvtColor(colorMat, colorMat, cv::COLOR_RGB2BGR);
-
-                            // display image
-                            cv::imshow("3D sparse depth 16bit", colorMat);
-                            cv::waitKey(1);
-
-                            break;
-                        }
-                        case PixelFormat_Coord3D_C32f: { // this mode by default for depth image
-                            if (!strSaveFolder.empty())
-                                WriteRawImage(strSaveFolder + "3dDepth32f.raw", img->GetData(), unSize);
-
-                            cv::Mat mat((int)unHeight, (int)unWidth, CV_32FC1, img->GetData());
-
-                            // distance calculation into ROI
-                            cv::Mat depth_cropped = mat(roi);
-                            float m = cv::mean(depth_cropped, depth_cropped <maxDepth)[0];
-                            // std::cout << "Mean: " << m << "\n";
-
-                            if(measMode_value == 1) {
-                                depth = (backDist_value/10.0) - m;
-                            }
-                            else {
-                                depth = m;
-                            } 
-                            
-                            cv::Mat rescaledGray;
-                            cv::Mat colorMat;
-                            // rescaled [0:250] cm to [0:255] for color map
-                            mat.convertTo(rescaledGray, CV_8UC1, 255.f / maxDepth);
-                            cv::applyColorMap(rescaledGray, colorMat, COLORMAP);
-                            cv::cvtColor(colorMat, colorMat, cv::COLOR_RGB2BGR);
-
-                            // Increase depth image size
-                            cv::resize(colorMat, colorMat, cv::Size(mat.size().width * roi_scale, mat.size().height * roi_scale));
-
-                            // define ROI rectangle color
-                            if(bRoiMove==false)
-                            {
+                                if(measMode_value == 1) {
+                                    depth = (backDist_value/10.0) - m;
+                                }
+                                else {
+                                    depth = m;
+                                } 
                                 
-                                if(measMode_value == 0) 
+                                cv::Mat rescaledGray;
+                                
+                                // rescaled [0:250] cm to [0:255] for color map
+                                mat.convertTo(rescaledGray, CV_8UC1, 255.f / maxDepth);
+                                cv::applyColorMap(rescaledGray, colorDepth, COLORMAP);
+                                cv::cvtColor(colorDepth, colorDepth, cv::COLOR_RGB2BGR);
+
+
+
+                                // define ROI rectangle color
+                                if(bRoiMove==false)
                                 {
-                                    if((depth > 0) && (depth < depth_th)) roi_color = cv::Scalar(0, 165, 255); // object detected: orange
-                                    else roi_color = cv::Scalar(0, 255, 0); // default: green
+                                    
+                                    if(measMode_value == 0) 
+                                    {
+                                        if((depth > 0) && (depth < depth_th)) roi_color = cv::Scalar(0, 165, 255); // object detected: orange
+                                        else roi_color = cv::Scalar(0, 255, 0); // default: green
+                                    }
+                                    else
+                                    {
+                                        if((depth > 0) && (depth > depth_th)) roi_color = cv::Scalar(0, 165, 255); // object detected: orange
+                                        else roi_color = cv::Scalar(0, 255, 0); // default: green
+                                    }
                                 }
-                                else
-                                {
-                                    if((depth > 0) && (depth > depth_th)) roi_color = cv::Scalar(0, 165, 255); // object detected: orange
-                                    else roi_color = cv::Scalar(0, 255, 0); // default: green
+
+
+                                break;
+                            }
+                            case PixelFormat_Coord3D_ABC16: {
+                                if (!strSaveFolder.empty()) {
+                                    WriteRawImage(strSaveFolder + "PointOfCloud16bit.raw", img->GetData(), unSize);
+
+                                    WritePointCloudPLY<int16_t>(strSaveFolder + "PointOfCloud16bit.ply",
+                                        reinterpret_cast<const int16_t*>(img->GetData()),
+                                        unSize,
+                                        fPointOfCloudInvalidValue,
+                                        PointOfCloudFormat::Ascii);
                                 }
+
+                                break;
                             }
+                            case PixelFormat_Coord3D_ABC32f: {
+                                if (!strSaveFolder.empty()) {
+                                    WriteRawImage(strSaveFolder + "PointOfCloud32bit.raw", img->GetData(), unSize);
 
-                            // display window overlay
-                            cv::Point topLeft(roi.x * roi_scale, roi.y * roi_scale);
-                            cv::Point bottomRight((roi.x + roi.width)* roi_scale, (roi.y + roi.height)* roi_scale);
-                            cv::rectangle(colorMat, topLeft, bottomRight, roi_color, 2);
-                                                
-                            // Add text above the rectangle
-                            std::ostringstream oss;
-                            if(measMode_value == 1) {oss << "Height: " << std::fixed << std::setprecision(1) << depth << "cm";}
-                            else{oss << "Depth: " << std::fixed << std::setprecision(1) << depth << "cm";}
-                            std::string label = oss.str();
-                            cv::Point textPos((topLeft.x)-30 , (topLeft.y) - 10);  // slightly above the rectangle
-                            cv::putText(
-                                colorMat,
-                                label,
-                                textPos,
-                                cv::FONT_HERSHEY_SIMPLEX,
-                                0.7,        // font scale
-                                roi_color,  // green text
-                                2           // thickness
-                            );
-                          
-                            cv::imshow("3D image", colorMat);
-                            cv::waitKey(1);
-                            break;
-                        }
-                        case PixelFormat_Coord3D_ABC16: {
-                            if (!strSaveFolder.empty()) {
-                                WriteRawImage(strSaveFolder + "PointOfCloud16bit.raw", img->GetData(), unSize);
+                                    WritePointCloudPLY<float>(strSaveFolder + "PointOfCloud32bit.ply",
+                                        reinterpret_cast<const float*>(img->GetData()),
+                                        unSize,
+                                        fPointOfCloudInvalidValue,
+                                        PointOfCloudFormat::Ascii);
+                                }
 
-                                WritePointCloudPLY<int16_t>(strSaveFolder + "PointOfCloud16bit.ply",
-                                    reinterpret_cast<const int16_t*>(img->GetData()),
-                                    unSize,
-                                    fPointOfCloudInvalidValue,
-                                    PointOfCloudFormat::Ascii);
+                                break;
                             }
-
-                            break;
-                        }
-                        case PixelFormat_Coord3D_ABC32f: {
-                            if (!strSaveFolder.empty()) {
-                                WriteRawImage(strSaveFolder + "PointOfCloud32bit.raw", img->GetData(), unSize);
-
-                                WritePointCloudPLY<float>(strSaveFolder + "PointOfCloud32bit.ply",
-                                    reinterpret_cast<const float*>(img->GetData()),
-                                    unSize,
-                                    fPointOfCloudInvalidValue,
-                                    PointOfCloudFormat::Ascii);
-                            }
-
-                            break;
-                        }
-                        default:
-                            // Unknown format;
-                            break;
-                        }
-                        // Release image
-                        img->Release();
+                            default:
+                                // Unknown format;
+                                break;
+                        } 
                     }
-                }                      
+                    // Release image
+                        img->Release();
+                }
+
+
+                //         ###### FUSION  ########
+                // alpha = 0.5
+                // depth_color_resized = cv2.resize(depth_color, (width, height), interpolation=cv2.INTER_AREA)
+                // fusion_img = cv2.addWeighted(demosaic, alpha, depth_color_resized, 1 - alpha, 0)
+                // # Créer une copie pour l'overlay
+                // overlay = fusion_img.copy()
+                // # Définir les coordonnées du rectangle (x1, y1, x2, y2)
+                // start_point = (int(roi[0]), int(roi[1]))
+                // end_point = (int(roi[0]+roi[2]), int(roi[1]+roi[3]))
+                // # Couleur du rectangle (B, G, R)
+                // color = (0, 255, 0)  # vert
+                // thickness = 2
+                // # Dessiner sur l'overlay
+                // cv2.rectangle(overlay, start_point, end_point, color, thickness)
+                // # Fusionner overlay et image originale avec transparence
+                // alpha = 0.4  # transparence
+                // cv2.addWeighted(overlay, alpha, fusion_img, 1 - alpha, 0, fusion_img)
+
+                // image_rgb = cv2.cvtColor(fusion_img, cv2.COLOR_BGR2RGB)
+                // title = "distance = {:.1f} cm".format(mean_value)
+                // position = (50, 50)
+                // # Police, taille, couleur et épaisseur
+                // font = cv2.FONT_HERSHEY_SIMPLEX
+                // font_scale = 1
+                // color = (255, 255, 255)  # blanc
+                // thickness = 1
+                // # Ajouter le texte
+                // cv2.putText(image_rgb, title, position, font, font_scale, color, thickness, cv2.LINE_AA)
+
+                // Display image
+                
+                
+                // Rescale images
+                cv::resize(colorImage, colorImage, cv::Size(colorImage.size().width * roi_scale/ 4, colorImage.size().height * roi_scale/ 4));
+                cv::resize(colorDepth, colorDepth, cv::Size(colorDepth.size().width * roi_scale, colorDepth.size().height * roi_scale));
+                cv::Mat draw= cv::Mat::zeros(colorImage.size(), colorImage.type()); 
+                if (colorImage.size() == colorDepth.size()) {
+                    cv::addWeighted(colorImage, alpha, colorDepth, 1 - alpha, 0, draw);
+                }
+                else {
+                    draw = colorImage.clone();
+                }
+                                     
+
+
+                // // display window overlay
+                // cv::Point topLeft(roi.x * roi_scale, roi.y * roi_scale);
+                // cv::Point bottomRight((roi.x + roi.width)* roi_scale, (roi.y + roi.height)* roi_scale);
+                // cv::rectangle(draw, topLeft, bottomRight, roi_color, 2);
+                                    
+                // // Add text above the rectangle
+                // std::ostringstream oss;
+                // if(measMode_value == 1) {oss << "Height: " << std::fixed << std::setprecision(1) << depth << "cm";}
+                // else{oss << "Depth: " << std::fixed << std::setprecision(1) << depth << "cm";}
+                // std::string label = oss.str();
+                // cv::Point textPos((topLeft.x)-30 , (topLeft.y) - 10);  // slightly above the rectangle
+                // cv::putText(
+                //     draw,
+                //     label,
+                //     textPos,
+                //     cv::FONT_HERSHEY_SIMPLEX,
+                //     0.7,        // font scale
+                //     roi_color,  // green text
+                //     2           // thickness
+                // );
+                
+                cv::imshow("Display", draw);
+                // Add some controls
+                k = cv::waitKey(1);
+                if(k == 'q' || k == 27)
+                {
+                    std::cout << "Live preview stop" << std::endl;
+                    bGrab = false;
+                    bQuit = true;
+                }  
+
             }
             catch (Spinnaker::Exception& e)
             {

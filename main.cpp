@@ -20,8 +20,6 @@
 
 #include <opencv2/core.hpp>
 #include <opencv2/imgproc.hpp>
-#include <opencv2/highgui.hpp>
-
 #include "colormap.hpp"
 
 #include <fstream>
@@ -34,10 +32,11 @@
 
 #include "NodeMapInfo.h"
 #include "FeatureControl.h"
+#include "ImGuiPreview.h"
 
 // application global parameters:
-constexpr int roi_scale = 2; // display scale factor: increase depth image size | adapt demosaic image to have the same size
-constexpr bool dense_depth = FALSE; 
+constexpr int roi_scale = 4; // display scale factor: increase depth image size | adapt demosaic image to have the same size
+constexpr bool dense_depth = TRUE; // use dense depth mode for better depth quality, but slower frame rate
 constexpr int roi_size=30; // size of depth ROI in pixel
 
 using namespace Spinnaker;
@@ -315,73 +314,77 @@ int SetStreamMode(CameraPtr pCam)
     return 0;
 }
 
-// Camera control menu
-bool bControl = true;
-bool bParam = true;
-
 std::vector<std::string> AnalgGain = { "x1", "x1___2", "x1___5", "x1___7", "x2", "x2___4", "x3", "x4", "x4___8", "x6", "x6___9", "x8", "x9___6", "x12", "x16" };
-void change_control(int value, void*){bControl = true;}
-void change_param(int value, void*){bParam = true;}
 
 
 
 // ROI selection management
 cv::Rect roi(480/2-roi_size/2, 270/2-roi_size/2, roi_size, roi_size);
-int bRoiMove=false;
+bool roiEnabled = true;
+bool roiSelectionActive = false;
 cv::Scalar roi_color = cv::Scalar(0, 255, 0);  //green
-
-void mouseCallback3D(int event, int x, int y, int flags, void* userdata)
-{
-    if (event == EVENT_LBUTTONDOWN) {
-        cout << "Left button clicked at (" << x << ", " << y << ")" << endl;
-        if(bRoiMove==false){
-
-            if (x >= roi.x*roi_scale && x <= (roi.x + roi.width)*roi_scale && y >= roi.y*roi_scale && y <= (roi.y + roi.height)*roi_scale){
-                bRoiMove = true;
-                // selRoi = 1;
-                roi_color = cv::Scalar(0, 0, 255);
-            }        
-        }
-        else{
-            cout << "ROI 1 - new center: (" << x << ", " << y << ")" << endl;
-            //change  ROI 1
-            roi.x = (x/roi_scale - roi.width/2);
-            roi.y = (y/roi_scale - roi.height/2);
-            roi_color = cv::Scalar(0, 255, 0);
-            cout << "ROI 1 : (" << roi.x << ", " << roi.y << ", " << roi.width << ", " << roi.height << ")" << endl;
-
-            bRoiMove = false;
-        }
-    }
-
-    // if (event == EVENT_RBUTTONDOWN) {
-    //     cout << "Right button clicked at (" << x << ", " << y << ")" << endl;
-    // }
-    // if (event == EVENT_MOUSEMOVE) {
-    //     // cout << "Mouse moved to (" << x << ", " << y << ")" << endl;
-
-}
-
 
 int AcquireImages(CameraPtr pCam, INodeMap& nodeMap, INodeMap& nodeMapTLDevice, std::atomic<bool>& bGrab, std::atomic<bool>& bQuit, const std::string& strSaveFolder, std::atomic<float>& depth) {
     int result = 0;
-    int k;
     //cout << endl << endl << "*** IMAGE ACQUISITION ***" << endl << endl;
 
     // init parameters
-    int exposure_value=5000;
-    int again_value=0;
-    int fps_value=15;
+    int exposure_value;
+    int again_value;
+    int fps_value;
     int robotSeq_value = 0;
     int measMode_value = 0;
     int backDist_value = 1000;
     int depth_th_value = 0;  // threshold for object detection
     int maxDepth_value = 2550;
     int alpha_value = 50;
-    int gamma_value = 100;
     float maxDepth, depth_th; 
     float alpha=0.5;
-    float gamma=1.0;
+    float gamma;
+    ImGuiPreview preview;
+    bool previewInitialized = false;
+    bool cameraControlsChanged = true;
+    bool imageParametersChanged = true;
+    cv::Mat colorImage;
+    cv::Mat colorDepth;
+    cv::Mat validDepthMask;
+    cv::Mat draw;
+    std::string featureValue;
+
+    // Read camera parameters
+    ReadFeatureValue(pCam, "ExposureTime", featureValue);
+    exposure_value = std::stoi(featureValue);
+    ReadFeatureValue(pCam, "AnalogGain", featureValue);
+    for(int i=0; i<AnalgGain.size(); i++)
+    {
+        if(featureValue == AnalgGain[i])
+        {
+            again_value = i;
+            break;
+        }
+    }
+    ReadFeatureValue(pCam, "AcquisitionFrameRate", featureValue);
+    fps_value = std::stoi(featureValue);
+    ReadFeatureValue(pCam, "Gamma", featureValue);
+    gamma = std::stof(featureValue);
+
+    const auto renderPreview = [&]() {
+        return preview.Render(
+            draw,
+            depth.load(),
+            maxDepth_value,
+            exposure_value,
+            again_value,
+            fps_value,
+            alpha_value,
+            gamma,
+            AnalgGain,
+            roi,
+            roiEnabled,
+            roiSelectionActive,
+            roi_color,
+            roi_scale);
+    };
 
     try {
         // Retrieve enumeration node from nodemap
@@ -424,47 +427,38 @@ int AcquireImages(CameraPtr pCam, INodeMap& nodeMap, INodeMap& nodeMapTLDevice, 
 
         const float fPointOfCloudInvalidValue = -1.0f; 
 
-        // create display window out of the loop to add controls
-        cv::namedWindow("Display");
-        cv::createTrackbar("Max Depth", "Display", &maxDepth_value, 2550, change_param);
-        // cv::createTrackbar("Mode", "Display", &measMode_value, 1, change_param);
-        // cv::createTrackbar("Depth th", "Display", &depth_th_value, 2500, change_param);
-        // cv::createTrackbar("Back dist", "Display", &backDist_value, 2500, change_param);       
-        cv::createTrackbar("Exposure", "Display", &exposure_value, 100000, change_control);
-        cv::createTrackbar("Again", "Display", &again_value, 14, change_control);
-        cv::createTrackbar("Fps", "Display", &fps_value, 15, change_control);
-        cv::createTrackbar("Alpha", "Display", &alpha_value, 100, change_param);
-        cv::createTrackbar("Gamma", "Display", &gamma_value, 200, change_control);
-        // cv::createTrackbar("Confidence threshold", "Display", &confidence_value, 250, change_control);
-        setMouseCallback("Display", mouseCallback3D, nullptr);
-
-        //declare images for display
-        cv::Mat colorImage;
-        cv::Mat colorDepth;
-        
+        if (!preview.Initialize())
+        {
+            bGrab = false;
+            result = -1;
+        }
+        else
+        {
+            previewInitialized = true;
+        }
 
         // Acquire images until the user instructs us to stop.
         while (bGrab) {
 
             // Adjust camera parameter
-            if(bControl)
+            if(cameraControlsChanged)
             {
-                WriteFeatureValue(pCam, "Exposure", std::to_string(exposure_value));
+                WriteFeatureValue(pCam, "ExposureTime", std::to_string(exposure_value));
                 WriteFeatureValue(pCam, "AnalogGain", AnalgGain[again_value]);
                 // confidence_th=confidence_value/100000.0;
                 // WriteFeatureValue(pCam, "DisparityH_ConfidenceThreshold", std::to_string(confidence_th));
                 // WriteFeatureValue(pCam, "DisparityV_ConfidenceThreshold", std::to_string(confidence_th));
-                WriteFeatureValue(pCam, "FrameRate", std::to_string(fps_value));
-                WriteFeatureValue(pCam, "GammaCorrection", std::to_string(gamma_value/100.0));
-                bControl = false;
+                WriteFeatureValue(pCam, "AcquisitionFrameRate", std::to_string(fps_value));
+                WriteFeatureValue(pCam, "Gamma", std::to_string(gamma));
+                cameraControlsChanged = false;
             }
             // If a parameter changes, update the corresponding variables
-            if(bParam)
+            if(imageParametersChanged)
             {
                 depth_th = depth_th_value / 10.0;
                 maxDepth = maxDepth_value / 10.0;
                 alpha = alpha_value / 100.0;
-                bParam = false;
+                imageParametersChanged = false;
             }
 
             try {
@@ -504,9 +498,10 @@ int AcquireImages(CameraPtr pCam, INodeMap& nodeMap, INodeMap& nodeMapTLDevice, 
                                     WriteRawImage(strSaveFolder + "3dDepth32f.raw", img->GetData(), unSize);
 
                                 cv::Mat mat((int)unHeight, (int)unWidth, CV_32FC1, img->GetData());
+                                validDepthMask = mat > 0.0f;
 
                                 // distance calculation into ROI
-                                cv::Mat depth_cropped = mat(roi);
+                                cv::Mat depth_cropped = roiEnabled ? mat(roi) : mat;
                                 float m = cv::mean(depth_cropped, depth_cropped <maxDepth)[0];
                                 // std::cout << "Mean: " << m << "\n";
 
@@ -527,7 +522,7 @@ int AcquireImages(CameraPtr pCam, INodeMap& nodeMap, INodeMap& nodeMapTLDevice, 
 
 
                                 // define ROI rectangle color
-                                if(bRoiMove==false)
+                                if(roiEnabled && !roiSelectionActive)
                                 {
                                     
                                     if(measMode_value == 0) 
@@ -580,77 +575,70 @@ int AcquireImages(CameraPtr pCam, INodeMap& nodeMap, INodeMap& nodeMapTLDevice, 
                         img->Release();
                 }
 
-
-                //         ###### FUSION  ########
-                // alpha = 0.5
-                // depth_color_resized = cv2.resize(depth_color, (width, height), interpolation=cv2.INTER_AREA)
-                // fusion_img = cv2.addWeighted(demosaic, alpha, depth_color_resized, 1 - alpha, 0)
-                // # Créer une copie pour l'overlay
-                // overlay = fusion_img.copy()
-                // # Définir les coordonnées du rectangle (x1, y1, x2, y2)
-                // start_point = (int(roi[0]), int(roi[1]))
-                // end_point = (int(roi[0]+roi[2]), int(roi[1]+roi[3]))
-                // # Couleur du rectangle (B, G, R)
-                // color = (0, 255, 0)  # vert
-                // thickness = 2
-                // # Dessiner sur l'overlay
-                // cv2.rectangle(overlay, start_point, end_point, color, thickness)
-                // # Fusionner overlay et image originale avec transparence
-                // alpha = 0.4  # transparence
-                // cv2.addWeighted(overlay, alpha, fusion_img, 1 - alpha, 0, fusion_img)
-
-                // image_rgb = cv2.cvtColor(fusion_img, cv2.COLOR_BGR2RGB)
-                // title = "distance = {:.1f} cm".format(mean_value)
-                // position = (50, 50)
-                // # Police, taille, couleur et épaisseur
-                // font = cv2.FONT_HERSHEY_SIMPLEX
-                // font_scale = 1
-                // color = (255, 255, 255)  # blanc
-                // thickness = 1
-                // # Ajouter le texte
-                // cv2.putText(image_rgb, title, position, font, font_scale, color, thickness, cv2.LINE_AA)
-
-                // Display image
-                
-                
                 // Rescale images
                 cv::resize(colorImage, colorImage, cv::Size(colorImage.size().width * roi_scale/ 4, colorImage.size().height * roi_scale/ 4));
                 cv::resize(colorDepth, colorDepth, cv::Size(colorDepth.size().width * roi_scale, colorDepth.size().height * roi_scale));
-                cv::Mat draw= cv::Mat::zeros(colorImage.size(), colorImage.type()); 
-                if (colorImage.size() == colorDepth.size()) {
-                    cv::addWeighted(colorImage, alpha, colorDepth, 1 - alpha, 0, draw);
+                if(alpha == 0.0)
+                {
+                    draw = colorDepth.clone();
                 }
-                else {
+                else if(alpha == 1.0)
+                {
                     draw = colorImage.clone();
                 }
-                                     
+                else
+                {
+                    // Resize validDepthMask to match the size of colorDepth
+                    if (!validDepthMask.empty())
+                    {
+                        cv::resize(validDepthMask, validDepthMask, colorDepth.size(), 0, 0, cv::INTER_NEAREST);
+                    }
 
+                    // Blend the two images based on alpha value
+                    draw = cv::Mat::zeros(colorImage.size(), colorImage.type());
+                    if (colorImage.size() == colorDepth.size()) {
+                        cv::Mat blended;
+                        cv::addWeighted(colorImage, 1.0, colorDepth, 1 - alpha, 0, blended);
+                        if (validDepthMask.size() == colorDepth.size())
+                        {
+                            draw = colorImage.clone();
+                            blended.copyTo(draw, validDepthMask);
+                        }
+                        else
+                        {
+                            draw = blended;
+                        }
+                    }
+                    else {
+                        draw = colorImage.clone();
+                    }
+                }
+                // if (!validDepthMask.empty())
+                // {
+                //     cv::resize(validDepthMask, validDepthMask, colorDepth.size(), 0, 0, cv::INTER_NEAREST);
+                // }
+                // draw = cv::Mat::zeros(colorImage.size(), colorImage.type());
+                // if (colorImage.size() == colorDepth.size()) {
+                //     cv::Mat blended;
+                //     cv::addWeighted(colorImage, 1.0, colorDepth, 1 - alpha, 0, blended);
+                //     if (validDepthMask.size() == colorDepth.size())
+                //     {
+                //         draw = colorImage.clone();
+                //         blended.copyTo(draw, validDepthMask);
+                //     }
+                //     else
+                //     {
+                //         draw = blended;
+                //     }
+                // }
+                // else {
+                //     draw = colorImage.clone();
+                // }
 
-                // // display window overlay
-                // cv::Point topLeft(roi.x * roi_scale, roi.y * roi_scale);
-                // cv::Point bottomRight((roi.x + roi.width)* roi_scale, (roi.y + roi.height)* roi_scale);
-                // cv::rectangle(draw, topLeft, bottomRight, roi_color, 2);
-                                    
-                // // Add text above the rectangle
-                // std::ostringstream oss;
-                // if(measMode_value == 1) {oss << "Height: " << std::fixed << std::setprecision(1) << depth << "cm";}
-                // else{oss << "Depth: " << std::fixed << std::setprecision(1) << depth << "cm";}
-                // std::string label = oss.str();
-                // cv::Point textPos((topLeft.x)-30 , (topLeft.y) - 10);  // slightly above the rectangle
-                // cv::putText(
-                //     draw,
-                //     label,
-                //     textPos,
-                //     cv::FONT_HERSHEY_SIMPLEX,
-                //     0.7,        // font scale
-                //     roi_color,  // green text
-                //     2           // thickness
-                // );
-                
-                cv::imshow("Display", draw);
-                // Add some controls
-                k = cv::waitKey(1);
-                if(k == 'q' || k == 27)
+                const ImGuiPreviewResult previewResult = renderPreview();
+                cameraControlsChanged = previewResult.cameraControlsChanged;
+                imageParametersChanged = previewResult.imageParametersChanged;
+                if (!previewResult.open)
                 {
                     std::cout << "Live preview stop" << std::endl;
                     bGrab = false;
@@ -672,6 +660,14 @@ int AcquireImages(CameraPtr pCam, INodeMap& nodeMap, INodeMap& nodeMapTLDevice, 
         std::cout << "Spinnaker exception2 AcquireImages: " << e.what() << std::endl;
         result = -1;
         bGrab = false;
+    }
+
+    if (result != 0 && previewInitialized)
+    {
+        while (renderPreview().open)
+        {
+            std::this_thread::sleep_for(std::chrono::milliseconds(33));
+        }
     }
 
     return result;
@@ -793,6 +789,8 @@ int RunSingleCamera(CameraPtr pCam, const std::string& strSaveFolder)
 // starts video stream and video loop: RunSingleCamera
 // graphic operation and image processing in: AcquireImages
 int main(int argc, char** argv) {
+    ImGuiPreview::StartConsoleErrorCapture();
+
     std::string strSaveFolder;
     if (argc >= 2) {
         strSaveFolder = std::string(argv[1]);

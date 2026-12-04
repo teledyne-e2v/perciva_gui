@@ -20,32 +20,24 @@ To build this project and compile it, please use CMake into VSCode for example
 
 # User Guide
 
-This application open two display windows showing depth map and demosaic image from Perciva camera.
-In depth image display, a ROI caculates an display the mean distance value.
-This ROI can be moved by click inside then click in the window to define a new center.
-The ROI size can be adapted changing in the code the constant:  `roi_size`
+The application displays the live fused depth and demosaic image from the Perciva camera in a Dear ImGui window. The left panel shows the latest depth result in centimeters and whether it uses the ROI or whole image. Drag the divider between the controls and image to adjust their widths, or the divider above the log to adjust its height. Warnings and errors written to the terminal are also mirrored into the timestamped log. CMake fetches Dear ImGui during the first configure, so configuring the project requires an internet connection.
 
-`ESC`: Quit the application
+The depth ROI is outlined on the image. Click the first corner, move the pointer to preview the rectangle, then click the opposite corner to set it. Both points are included in the ROI. To reposition an existing ROI, click inside it and drag. Right-click the image to remove the ROI and calculate depth over the whole image. The initial ROI size is set by the `roi_size` constant in the code.
 
-## 3D image display:
+`ESC` or `Q`: Quit the application. Closing the preview window also stops acquisition.
 
-This window displays the depth image from the camera. Some paraters are avaible to adjust the application settings.
-By default the **Sparse depth** image is displayed but the **Dense depth** image can also be used changing in the code the constant:  `dense_depth = FALSE`
+## Camera and image controls
 
-The maximum depth of the application can be modified with the parameter `Max Depth` (integer value in mm). The color displayed values and the color map are adjusted with this parameter.
+`Exposure`: Exposure time in microseconds.
 
-For the ROI calculation two modes are available:
+`Analog gain`: Selects a sensor gain.
 
-`Mode=0`: the calculated distance is the **depth** from the camera to the objetc. A paratemer can be adjusted to detect the presence of an object approaching the camera: the ROI rectangle turns orange when the depth is smaller than `Depth th` (integer value in mm)
+`Frame rate`: Camera frame rate in frames per second.
 
-`Mode=1`: the calculated distance is the **height** of the objetc: a subratction of the averaged value inside the ROI and a background distance defined by the parameter `Back dist`(integer value in mm). The `Depth th` parameter is still valid and defines the max height of the object to detect.
+`Gamma`: Camera gamma correction.
 
-## 2D image display:
+`Max depth`: Sets the depth range used by the color map.
 
-This window displays the demosaic image from the camera. Some camera controls are avalable.
+`Blend`: Controls the depth overlay contribution; the demosaic image remains at full intensity.
 
-`Exposure`: Exposure time of the sensor (integer value in us)
-
-`Again`: Analog gain of the sensor from x1 to x16
-
-`Fps`: frame rate in fps. Useful in case of flickering in the image.
+By default, the **Sparse depth** image is used. Change the `dense_depth` constant in the code to use **Dense depth** instead.

@@ -29,6 +29,7 @@
 #include <thread>
 #include <atomic>
 #include <filesystem>
+#include <limits>
 
 #include "NodeMapInfo.h"
 #include "FeatureControl.h"
@@ -340,12 +341,19 @@ int AcquireImages(CameraPtr pCam, INodeMap& nodeMap, INodeMap& nodeMapTLDevice, 
     float maxDepth, depth_th; 
     float alpha=0.5;
     float gamma;
+    double depthMean = std::numeric_limits<double>::quiet_NaN();
+    double depthStdDev = std::numeric_limits<double>::quiet_NaN();
+    double depthMin = std::numeric_limits<double>::quiet_NaN();
+    double depthMax = std::numeric_limits<double>::quiet_NaN();
     bool denseDepthMode = false;
     ImGuiPreview preview;
     bool previewInitialized = false;
     bool acquisitionActive = false;
     bool cameraControlsChanged = true;
     bool imageParametersChanged = true;
+    bool acquisitionFreeze = false;
+    cv::Mat matImage;
+    cv::Mat matDepth;
     cv::Mat colorImage;
     cv::Mat colorDepth;
     cv::Mat validDepthMask;
@@ -388,6 +396,10 @@ int AcquireImages(CameraPtr pCam, INodeMap& nodeMap, INodeMap& nodeMapTLDevice, 
         return preview.Render(
             draw,
             depth.load(),
+            depthMean,
+            depthStdDev,
+            depthMin,
+            depthMax,
             maxDepth_value,
             exposure_value,
             again_value,
@@ -395,6 +407,7 @@ int AcquireImages(CameraPtr pCam, INodeMap& nodeMap, INodeMap& nodeMapTLDevice, 
             alpha_value,
             gamma,
             denseDepthMode,
+            acquisitionFreeze,
             AnalgGain,
             roi,
             roiEnabled,
@@ -479,8 +492,10 @@ int AcquireImages(CameraPtr pCam, INodeMap& nodeMap, INodeMap& nodeMapTLDevice, 
 
             try {
                 ImageList imageList;
-
-                imageList = pCam->GetNextImageSync(timeoutInMilliSecs);
+                
+                //image acquisition
+                if(!acquisitionFreeze)
+                    imageList = pCam->GetNextImageSync(timeoutInMilliSecs);
 
                 size_t unValue;
                 PixelFormatEnums ePixelFormat;
@@ -505,8 +520,8 @@ int AcquireImages(CameraPtr pCam, INodeMap& nodeMap, INodeMap& nodeMapTLDevice, 
                                     WriteRawImage(strSaveFolder + "2DImage.raw", img->GetData(), unSize);
 
                                 cv::Mat mat((int)unHeight, (int)unWidth, CV_8UC1, img->GetData()); 
-                                cv::cvtColor(mat, colorImage, cv::COLOR_GRAY2BGR);
-
+                                matImage = mat.clone();
+                                
                                 break;
                             }
                             case PixelFormat_Coord3D_C32f: { // this mode by default for depth image
@@ -514,45 +529,7 @@ int AcquireImages(CameraPtr pCam, INodeMap& nodeMap, INodeMap& nodeMapTLDevice, 
                                     WriteRawImage(strSaveFolder + "3dDepth32f.raw", img->GetData(), unSize);
 
                                 cv::Mat mat((int)unHeight, (int)unWidth, CV_32FC1, img->GetData());
-                                validDepthMask = mat > 0.0f;
-
-                                // distance calculation into ROI
-                                cv::Mat depth_cropped = roiEnabled ? mat(roi) : mat;
-                                float m = cv::mean(depth_cropped, depth_cropped <maxDepth)[0];
-                                // std::cout << "Mean: " << m << "\n";
-
-                                if(measMode_value == 1) {
-                                    depth = (backDist_value/10.0) - m;
-                                }
-                                else {
-                                    depth = m;
-                                } 
-                                
-                                cv::Mat rescaledGray;
-                                
-                                // rescaled [0:250] cm to [0:255] for color map
-                                mat.convertTo(rescaledGray, CV_8UC1, 255.f / maxDepth);
-                                cv::applyColorMap(rescaledGray, colorDepth, COLORMAP);
-                                cv::cvtColor(colorDepth, colorDepth, cv::COLOR_RGB2BGR);
-
-
-
-                                // define ROI rectangle color
-                                if(roiEnabled && !roiSelectionActive)
-                                {
-                                    
-                                    if(measMode_value == 0) 
-                                    {
-                                        if((depth > 0) && (depth < depth_th)) roi_color = cv::Scalar(0, 165, 255); // object detected: orange
-                                        else roi_color = cv::Scalar(0, 255, 0); // default: green
-                                    }
-                                    else
-                                    {
-                                        if((depth > 0) && (depth > depth_th)) roi_color = cv::Scalar(0, 165, 255); // object detected: orange
-                                        else roi_color = cv::Scalar(0, 255, 0); // default: green
-                                    }
-                                }
-
+                                matDepth = mat.clone();
 
                                 break;
                             }
@@ -591,6 +568,67 @@ int AcquireImages(CameraPtr pCam, INodeMap& nodeMap, INodeMap& nodeMapTLDevice, 
                         img->Release();
                 }
 
+                // distance calculation into ROI
+                cv::Mat depth_cropped = roiEnabled ? matDepth(roi) : matDepth;
+                const cv::Mat depthMask = depth_cropped < maxDepth;
+                if (cv::countNonZero(depthMask) > 0)
+                {
+                    cv::Scalar mean;
+                    cv::Scalar stdDev;
+                    cv::meanStdDev(depth_cropped, mean, stdDev, depthMask);
+                    depthMean = mean[0];
+                    depthStdDev = stdDev[0];
+                    cv::minMaxLoc(
+                        depth_cropped,
+                        &depthMin,
+                        &depthMax,
+                        nullptr,
+                        nullptr,
+                        depthMask);
+                }
+                else
+                {
+                    depthMean = std::numeric_limits<double>::quiet_NaN();
+                    depthStdDev = std::numeric_limits<double>::quiet_NaN();
+                    depthMin = std::numeric_limits<double>::quiet_NaN();
+                    depthMax = std::numeric_limits<double>::quiet_NaN();
+                }
+
+                // std::cout << "Mean: " << depthMean << "\n";
+
+                if(measMode_value == 1) {
+                    depth = static_cast<float>((backDist_value / 10.0) - depthMean);
+                }
+                else {
+                    depth = static_cast<float>(depthMean);
+                } 
+                
+                // Make color image for display
+                cv::cvtColor(matImage, colorImage, cv::COLOR_GRAY2BGR);
+
+                // Make color depth image for display
+                cv::Mat rescaledGray;
+                // rescaled [0:250] cm to [0:255] for color map
+                matDepth.convertTo(rescaledGray, CV_8UC1, 255.f / maxDepth);
+                cv::applyColorMap(rescaledGray, colorDepth, COLORMAP);
+                cv::cvtColor(colorDepth, colorDepth, cv::COLOR_RGB2BGR);
+
+                // define ROI rectangle color
+                if(roiEnabled && !roiSelectionActive)
+                {
+                    
+                    if(measMode_value == 0) 
+                    {
+                        if((depth > 0) && (depth < depth_th)) roi_color = cv::Scalar(0, 165, 255); // object detected: orange
+                        else roi_color = cv::Scalar(0, 255, 0); // default: green
+                    }
+                    else
+                    {
+                        if((depth > 0) && (depth > depth_th)) roi_color = cv::Scalar(0, 165, 255); // object detected: orange
+                        else roi_color = cv::Scalar(0, 255, 0); // default: green
+                    }
+                }
+
                 // Rescale images
                 cv::resize(colorImage, colorImage, cv::Size(colorImage.size().width * roi_scale/ 4, colorImage.size().height * roi_scale/ 4));
                 cv::resize(colorDepth, colorDepth, cv::Size(colorDepth.size().width * roi_scale, colorDepth.size().height * roi_scale));
@@ -604,6 +642,9 @@ int AcquireImages(CameraPtr pCam, INodeMap& nodeMap, INodeMap& nodeMapTLDevice, 
                 }
                 else
                 {
+                    // Create a mask for valid depth values (depth > 0)
+                    validDepthMask = matDepth > 0.0f;
+
                     // Resize validDepthMask to match the size of colorDepth
                     if (!validDepthMask.empty())
                     {

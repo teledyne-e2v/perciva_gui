@@ -552,6 +552,10 @@ bool ImGuiPreview::Initialize()
 ImGuiPreviewResult ImGuiPreview::Render(
     const cv::Mat& image,
     float depthValue,
+    double depthMean,
+    double depthStdDev,
+    double depthMin,
+    double depthMax,
     int& maxDepth,
     int& exposure,
     int& analogGain,
@@ -559,6 +563,7 @@ ImGuiPreviewResult ImGuiPreview::Render(
     int& alpha,
     float& gamma,
     bool& denseDepthMode,
+    bool& acquisitionFreeze,
     const std::vector<std::string>& analogGainNames,
     cv::Rect& roi,
     bool& roiEnabled,
@@ -723,6 +728,12 @@ ImGuiPreviewResult ImGuiPreview::Render(
 
     ImGui::Separator();
     ImGui::TextUnformatted("Image");
+    if (ImGui::Button(acquisitionFreeze ? "Unfreeze" : "Freeze"))
+    {
+        acquisitionFreeze = !acquisitionFreeze;
+        state.AddLog(acquisitionFreeze ? "Image frozen." : "Image unfrozen.");
+    }
+
     ImGui::SliderInt("Max depth (mm)", &maxDepth, 0, 2550);
     if (ImGui::IsItemDeactivatedAfterEdit())
     {
@@ -736,17 +747,29 @@ ImGuiPreviewResult ImGuiPreview::Render(
         state.AddLog("Image blend set to " + std::to_string(alpha) + "%.");
     }
     ImGui::Spacing();
-    ImGui::BeginChild("Depth result", ImVec2(0.0f, 90.0f), true);
-    ImGui::TextUnformatted("Depth result");
-    if (std::isfinite(depthValue))
+    ImGui::BeginChild("Depth result", ImVec2(0.0f, 145.0f), true);
+    ImGui::TextUnformatted(roiEnabled ? "Source: ROI" : "Source: full image");
+    ImGui::Spacing();
+    ImGui::TextUnformatted("Depth result:");
+    // if (std::isfinite(depthValue))
+    // {
+    //     ImGui::Text("%.1f cm", depthValue);
+    // }
+    // else
+    // {
+    //     ImGui::TextUnformatted("Unavailable");
+    // }
+    if (std::isfinite(depthMean) && std::isfinite(depthStdDev) &&
+        std::isfinite(depthMin) && std::isfinite(depthMax))
     {
-        ImGui::Text("%.1f cm", depthValue);
+        ImGui::Text("Mean: %.1f cm", depthMean);
+        ImGui::Text("Std dev: %.1f cm", depthStdDev);
+        ImGui::Text("Min / max: %.1f / %.1f cm", depthMin, depthMax);
     }
     else
     {
-        ImGui::TextUnformatted("Unavailable");
+        ImGui::TextUnformatted("Depth statistics unavailable");
     }
-    ImGui::TextUnformatted(roiEnabled ? "Source: ROI" : "Source: full image");
     ImGui::EndChild();
     ImGui::EndChild();
 

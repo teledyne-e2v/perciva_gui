@@ -27,6 +27,10 @@ public:
     ImGuiPreviewResult Render(
         const cv::Mat& image,
         float depthValue,
+        double depthMean,
+        double depthStdDev,
+        double depthMin,
+        double depthMax,
         int& maxDepth,
         int& exposure,
         int& analogGain,
@@ -34,6 +38,7 @@ public:
         int& alpha,
         float& gamma,
         bool& denseDepthMode,
+        bool& acquisitionFreeze,
         const std::vector<std::string>& analogGainNames,
         cv::Rect& roi,
         bool& roiEnabled,

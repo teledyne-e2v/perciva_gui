@@ -22,6 +22,7 @@
 #include <opencv2/imgproc.hpp>
 #include "colormap.hpp"
 
+#include <algorithm>
 #include <fstream>
 #include <string>
 #include <list>
@@ -31,6 +32,7 @@
 #include <filesystem>
 #include <limits>
 #include <cmath>
+#include <cstdint>
 
 #include "NodeMapInfo.h"
 #include "FeatureControl.h"
@@ -57,6 +59,153 @@ enum class PointOfCloudFormat : uint8_t {
     Ascii = 0,
     Binary = 1
 };
+
+template <typename PixelType>
+std::vector<double> GenerateHorizontalProfile(
+    const cv::Mat& image,
+    const cv::Mat& validMask)
+{
+    std::vector<double> profile(
+        image.cols,
+        std::numeric_limits<double>::quiet_NaN());
+    for (int x = 0; x < image.cols; ++x)
+    {
+        double sum = 0.0;
+        size_t count = 0;
+        for (int y = 0; y < image.rows; ++y)
+        {
+            if (!validMask.empty() && validMask.ptr<std::uint8_t>(y)[x] == 0)
+            {
+                continue;
+            }
+
+            const double value = image.ptr<PixelType>(y)[x];
+            if (std::isfinite(value))
+            {
+                sum += value;
+                ++count;
+            }
+        }
+        if (count > 0)
+        {
+            profile[x] = sum / count;
+        }
+    }
+    return profile;
+}
+
+template <typename PixelType>
+std::vector<double> GenerateVerticalProfile(
+    const cv::Mat& image,
+    const cv::Mat& validMask)
+{
+    std::vector<double> profile(
+        image.rows,
+        std::numeric_limits<double>::quiet_NaN());
+    for (int y = 0; y < image.rows; ++y)
+    {
+        double sum = 0.0;
+        size_t count = 0;
+        const PixelType* imageRow = image.ptr<PixelType>(y);
+        const std::uint8_t* maskRow = validMask.empty()
+            ? nullptr
+            : validMask.ptr<std::uint8_t>(y);
+        for (int x = 0; x < image.cols; ++x)
+        {
+            if (maskRow != nullptr && maskRow[x] == 0)
+            {
+                continue;
+            }
+
+            const double value = imageRow[x];
+            if (std::isfinite(value))
+            {
+                sum += value;
+                ++count;
+            }
+        }
+        if (count > 0)
+        {
+            profile[y] = sum / count;
+        }
+    }
+    return profile;
+}
+
+template <typename PixelType>
+std::vector<std::uint64_t> GenerateHistogram(
+    const cv::Mat& image,
+    const cv::Mat& validMask,
+    int binCount,
+    double minValue,
+    double maxValue)
+{
+    if (image.empty() || binCount <= 0 || maxValue <= minValue)
+    {
+        return {};
+    }
+
+    std::vector<std::uint64_t> histogram(
+        static_cast<size_t>(binCount),
+        0);
+    const double binScale = binCount / (maxValue - minValue);
+    for (int y = 0; y < image.rows; ++y)
+    {
+        const PixelType* imageRow = image.ptr<PixelType>(y);
+        const std::uint8_t* maskRow = validMask.empty()
+            ? nullptr
+            : validMask.ptr<std::uint8_t>(y);
+        for (int x = 0; x < image.cols; ++x)
+        {
+            if (maskRow != nullptr && maskRow[x] == 0)
+            {
+                continue;
+            }
+
+            const double value = imageRow[x];
+            if (!std::isfinite(value) || value < minValue || value >= maxValue)
+            {
+                continue;
+            }
+
+            const int bin = std::clamp(
+                static_cast<int>((value - minValue) * binScale),
+                0,
+                binCount - 1);
+            ++histogram[static_cast<size_t>(bin)];
+        }
+    }
+    return histogram;
+}
+
+template <typename PixelType>
+ImGuiPlotData GeneratePlotData(
+    const cv::Mat& image,
+    const cv::Mat& validMask,
+    int histogramBinCount,
+    double histogramMin,
+    double histogramMax)
+{
+    ImGuiPlotData data;
+    if (image.empty())
+    {
+        return data;
+    }
+
+    data.horizontalProfile =
+        GenerateHorizontalProfile<PixelType>(image, validMask);
+    data.verticalProfile =
+        GenerateVerticalProfile<PixelType>(image, validMask);
+    data.histogram = GenerateHistogram<PixelType>(
+        image,
+        validMask,
+        histogramBinCount,
+        histogramMin,
+        histogramMax);
+    data.histogramMin = histogramMin;
+    data.histogramMax = histogramMax;
+    return data;
+}
 
 // TODO: validate this function
 template <typename T>
@@ -350,6 +499,8 @@ int AcquireImages(CameraPtr pCam, INodeMap& nodeMap, INodeMap& nodeMapTLDevice, 
     double imageStdDev = std::numeric_limits<double>::quiet_NaN();
     double imageMin = std::numeric_limits<double>::quiet_NaN();
     double imageMax = std::numeric_limits<double>::quiet_NaN();
+    ImGuiPlotData imagePlots;
+    ImGuiPlotData depthPlots;
     bool denseDepthMode = false;
     ImGuiPreview preview;
     bool previewInitialized = false;
@@ -409,6 +560,8 @@ int AcquireImages(CameraPtr pCam, INodeMap& nodeMap, INodeMap& nodeMapTLDevice, 
             imageStdDev,
             imageMin,
             imageMax,
+            imagePlots,
+            depthPlots,
             maxDepth_value,
             exposure_value,
             again_value,
@@ -579,6 +732,8 @@ int AcquireImages(CameraPtr pCam, INodeMap& nodeMap, INodeMap& nodeMapTLDevice, 
 
                 // distance calculation into ROI
                 cv::Mat depth_cropped = roiEnabled ? matDepth(roi) : matDepth;
+                imagePlots = ImGuiPlotData();
+                depthPlots = ImGuiPlotData();
                 const cv::Mat depthMask = depth_cropped < maxDepth;
                 if (cv::countNonZero(depthMask) > 0)
                 {
@@ -603,6 +758,7 @@ int AcquireImages(CameraPtr pCam, INodeMap& nodeMap, INodeMap& nodeMapTLDevice, 
                     depthMax = std::numeric_limits<double>::quiet_NaN();
                 }
 
+                cv::Mat imageForStatistics;
                 if (!matImage.empty())
                 {
                     imageMean = std::numeric_limits<double>::quiet_NaN();
@@ -643,14 +799,32 @@ int AcquireImages(CameraPtr pCam, INodeMap& nodeMap, INodeMap& nodeMapTLDevice, 
                     }
                     if (!imageRegion.empty())
                     {
-                        const cv::Mat imageForStatistics = matImage(imageRegion);
+                        imageForStatistics = matImage(imageRegion);
                         cv::Scalar mean;
                         cv::Scalar stdDev;
                         cv::meanStdDev(imageForStatistics, mean, stdDev);
                         imageMean = mean[0];
                         imageStdDev = stdDev[0];
                         cv::minMaxLoc(imageForStatistics, &imageMin, &imageMax);
+                        imagePlots = GeneratePlotData<std::uint8_t>(
+                            imageForStatistics,
+                            cv::Mat(),
+                            256,
+                            0.0,
+                            256.0);
                     }
+                }
+
+                if (!depth_cropped.empty())
+                {
+                    const cv::Mat validDepthSamples =
+                        (depth_cropped > 0.0f) & (depth_cropped < maxDepth);
+                    depthPlots = GeneratePlotData<float>(
+                        depth_cropped,
+                        validDepthSamples,
+                        64,
+                        0.0,
+                        maxDepth);
                 }
 
                 if(measMode_value == 1) {

@@ -14,10 +14,12 @@
 #include <cctype>
 #include <cmath>
 #include <cstdint>
+#include <cstdio>
 #include <ctime>
 #include <deque>
 #include <iomanip>
 #include <iostream>
+#include <limits>
 #include <mutex>
 #include <sstream>
 #include <streambuf>
@@ -39,6 +41,185 @@ namespace
         std::cerr << operation << " failed (HRESULT 0x"
                   << std::hex << static_cast<unsigned long>(result)
                   << std::dec << ")" << std::endl;
+    }
+
+    void DrawProfilePlot(
+        const char* title,
+        const char* id,
+        const std::vector<double>& values,
+        ImU32 color)
+    {
+        ImGui::TextUnformatted(title);
+        const float plotHeight = 112.0f;
+        const float plotWidth = ImGui::GetContentRegionAvail().x;
+        ImGui::InvisibleButton(id, ImVec2(plotWidth, plotHeight));
+
+        const ImVec2 itemMin = ImGui::GetItemRectMin();
+        const ImVec2 plotMin(itemMin.x + 38.0f, itemMin.y + 6.0f);
+        const ImVec2 plotMax(
+            itemMin.x + plotWidth - 5.0f,
+            itemMin.y + plotHeight - 15.0f);
+        ImDrawList* drawList = ImGui::GetWindowDrawList();
+        const ImU32 axisColor = IM_COL32(100, 100, 100, 255);
+        const ImU32 gridColor = IM_COL32(65, 65, 65, 255);
+        drawList->AddRect(plotMin, plotMax, axisColor);
+        for (int i = 1; i < 3; ++i)
+        {
+            const float y = plotMin.y + (plotMax.y - plotMin.y) * i / 3.0f;
+            drawList->AddLine(
+                ImVec2(plotMin.x, y),
+                ImVec2(plotMax.x, y),
+                gridColor);
+        }
+
+        double minValue = std::numeric_limits<double>::infinity();
+        double maxValue = -std::numeric_limits<double>::infinity();
+        for (double value : values)
+        {
+            if (std::isfinite(value))
+            {
+                minValue = std::min(minValue, value);
+                maxValue = std::max(maxValue, value);
+            }
+        }
+        if (!std::isfinite(minValue) || !std::isfinite(maxValue))
+        {
+            drawList->AddText(
+                ImVec2(plotMin.x + 8.0f, plotMin.y + 8.0f),
+                IM_COL32(180, 180, 180, 255),
+                "No valid samples");
+            return;
+        }
+        if (minValue == maxValue)
+        {
+            minValue -= 0.5;
+            maxValue += 0.5;
+        }
+
+        char valueLabel[32];
+        std::snprintf(valueLabel, sizeof(valueLabel), "%.3g", maxValue);
+        drawList->AddText(
+            ImVec2(itemMin.x + 2.0f, plotMin.y),
+            IM_COL32(180, 180, 180, 255),
+            valueLabel);
+        std::snprintf(valueLabel, sizeof(valueLabel), "%.3g", minValue);
+        drawList->AddText(
+            ImVec2(itemMin.x + 2.0f, plotMax.y - ImGui::GetFontSize()),
+            IM_COL32(180, 180, 180, 255),
+            valueLabel);
+
+        bool hasPrevious = false;
+        ImVec2 previous;
+        const float plotRange = static_cast<float>(maxValue - minValue);
+        for (size_t i = 0; i < values.size(); ++i)
+        {
+            if (!std::isfinite(values[i]))
+            {
+                hasPrevious = false;
+                continue;
+            }
+            const float x = values.size() > 1
+                ? plotMin.x + (plotMax.x - plotMin.x) *
+                    static_cast<float>(i) / static_cast<float>(values.size() - 1)
+                : (plotMin.x + plotMax.x) * 0.5f;
+            const float y = plotMax.y -
+                static_cast<float>(values[i] - minValue) / plotRange *
+                (plotMax.y - plotMin.y);
+            const ImVec2 point(x, y);
+            if (hasPrevious)
+            {
+                drawList->AddLine(previous, point, color, 1.5f);
+            }
+            previous = point;
+            hasPrevious = true;
+        }
+
+        drawList->AddText(
+            ImVec2(plotMin.x, plotMax.y + 1.0f),
+            IM_COL32(180, 180, 180, 255),
+            "0");
+        if (values.size() > 1)
+        {
+            std::snprintf(
+                valueLabel,
+                sizeof(valueLabel),
+                "%zu",
+                values.size() - 1);
+            const ImVec2 labelSize = ImGui::CalcTextSize(valueLabel);
+            drawList->AddText(
+                ImVec2(plotMax.x - labelSize.x, plotMax.y + 1.0f),
+                IM_COL32(180, 180, 180, 255),
+                valueLabel);
+        }
+    }
+
+    void DrawHistogramPlot(
+        const char* title,
+        const char* id,
+        const ImGuiPlotData& data,
+        ImU32 color)
+    {
+        ImGui::TextUnformatted(title);
+        const float plotHeight = 112.0f;
+        const float plotWidth = ImGui::GetContentRegionAvail().x;
+        ImGui::InvisibleButton(id, ImVec2(plotWidth, plotHeight));
+
+        const ImVec2 itemMin = ImGui::GetItemRectMin();
+        const ImVec2 plotMin(itemMin.x + 38.0f, itemMin.y + 6.0f);
+        const ImVec2 plotMax(
+            itemMin.x + plotWidth - 5.0f,
+            itemMin.y + plotHeight - 15.0f);
+        ImDrawList* drawList = ImGui::GetWindowDrawList();
+        const ImU32 axisColor = IM_COL32(100, 100, 100, 255);
+        const ImU32 gridColor = IM_COL32(65, 65, 65, 255);
+        drawList->AddRect(plotMin, plotMax, axisColor);
+        for (int i = 1; i < 3; ++i)
+        {
+            const float y = plotMin.y + (plotMax.y - plotMin.y) * i / 3.0f;
+            drawList->AddLine(
+                ImVec2(plotMin.x, y),
+                ImVec2(plotMax.x, y),
+                gridColor);
+        }
+
+        const std::uint64_t maxCount = data.histogram.empty()
+            ? 0
+            : *std::max_element(data.histogram.begin(), data.histogram.end());
+        if (maxCount == 0)
+        {
+            drawList->AddText(
+                ImVec2(plotMin.x + 8.0f, plotMin.y + 8.0f),
+                IM_COL32(180, 180, 180, 255),
+                "No valid samples");
+            return;
+        }
+
+        const float plotRange = plotMax.x - plotMin.x;
+        const float barWidth = plotRange / static_cast<float>(data.histogram.size());
+        for (size_t i = 0; i < data.histogram.size(); ++i)
+        {
+            const float barHeight = static_cast<float>(
+                static_cast<double>(data.histogram[i]) / maxCount) *
+                (plotMax.y - plotMin.y);
+            const float x = plotMin.x + barWidth * static_cast<float>(i);
+            drawList->AddRectFilled(
+                ImVec2(x, plotMax.y - barHeight),
+                ImVec2(x + barWidth + 0.5f, plotMax.y),
+                color);
+        }
+
+        char valueLabel[32];
+        std::snprintf(valueLabel, sizeof(valueLabel), "%.3g", data.histogramMin);
+        drawList->AddText(
+            ImVec2(plotMin.x, plotMax.y + 1.0f),
+            IM_COL32(180, 180, 180, 255),
+            valueLabel);
+        std::snprintf(valueLabel, sizeof(valueLabel), "%.3g", data.histogramMax);
+        const ImVec2 labelSize = ImGui::CalcTextSize(valueLabel);
+        drawList->AddText(
+            ImVec2(plotMax.x - labelSize.x, plotMax.y + 1.0f),
+            IM_COL32(180, 180, 180, 255),
+            valueLabel);
     }
 
     bool IsErrorLine(const std::string& line)
@@ -560,6 +741,8 @@ ImGuiPreviewResult ImGuiPreview::Render(
     double imageStdDev,
     double imageMin,
     double imageMax,
+    const ImGuiPlotData& imagePlots,
+    const ImGuiPlotData& depthPlots,
     int& maxDepth,
     int& exposure,
     int& analogGain,
@@ -673,6 +856,9 @@ ImGuiPreviewResult ImGuiPreview::Render(
     const float contentHeight = std::max(
         0.0f,
         available.y - state.logHeight - splitterSize - ImGui::GetStyle().ItemSpacing.y);
+    const float imageWidth = std::max(
+        minimumImageWidth,
+        available.x - state.controlsWidth - splitterSize);
 
     ImGui::BeginChild("Camera controls", ImVec2(state.controlsWidth, contentHeight), true);
     ImGui::TextUnformatted("Camera");
@@ -791,6 +977,53 @@ ImGuiPreviewResult ImGuiPreview::Render(
         ImGui::TextUnformatted("Image statistics unavailable");
     }
     ImGui::EndChild();
+
+    ImGui::Separator();
+    ImGui::TextUnformatted(
+        roiEnabled ? "Plots (selected ROI)" : "Plots (full image)");
+    if (ImGui::BeginTabBar("Plot sources"))
+    {
+        if (ImGui::BeginTabItem("Image"))
+        {
+            DrawProfilePlot(
+                "Horizontal profile: intensity level",
+                "##image_horizontal_profile",
+                imagePlots.horizontalProfile,
+                IM_COL32(80, 190, 255, 255));
+            DrawProfilePlot(
+                "Vertical profile: intensity level",
+                "##image_vertical_profile",
+                imagePlots.verticalProfile,
+                IM_COL32(80, 190, 255, 255));
+            DrawHistogramPlot(
+                "Intensity histogram",
+                "##image_histogram",
+                imagePlots,
+                IM_COL32(80, 190, 255, 255));
+            ImGui::EndTabItem();
+        }
+        if (ImGui::BeginTabItem("Depth"))
+        {
+            DrawProfilePlot(
+                "Horizontal profile: depth (cm)",
+                "##depth_horizontal_profile",
+                depthPlots.horizontalProfile,
+                IM_COL32(255, 170, 80, 255));
+            DrawProfilePlot(
+                "Vertical profile: depth (cm)",
+                "##depth_vertical_profile",
+                depthPlots.verticalProfile,
+                IM_COL32(255, 170, 80, 255));
+            DrawHistogramPlot(
+                "Depth histogram (cm)",
+                "##depth_histogram",
+                depthPlots,
+                IM_COL32(255, 170, 80, 255));
+            ImGui::EndTabItem();
+        }
+        ImGui::EndTabBar();
+    }
+
     ImGui::EndChild();
 
     ImGui::SameLine(0.0f, 0.0f);
@@ -820,7 +1053,7 @@ ImGuiPreviewResult ImGuiPreview::Render(
         2.0f);
 
     ImGui::SameLine(0.0f, 0.0f);
-    ImGui::BeginChild("Camera image", ImVec2(0.0f, contentHeight), true);
+    ImGui::BeginChild("Camera image", ImVec2(imageWidth, contentHeight), true);
     if (!image.empty() && state.imageView)
     {
         const ImVec2 available = ImGui::GetContentRegionAvail();

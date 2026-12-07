@@ -2,8 +2,18 @@
 
 #include <opencv2/core.hpp>
 
+#include <cstdint>
 #include <string>
 #include <vector>
+
+struct ImGuiPlotData
+{
+    std::vector<double> horizontalProfile;
+    std::vector<double> verticalProfile;
+    std::vector<std::uint64_t> histogram;
+    double histogramMin = 0.0;
+    double histogramMax = 1.0;
+};
 
 struct ImGuiPreviewResult
 {
@@ -35,6 +45,8 @@ public:
         double imageStdDev,
         double imageMin,
         double imageMax,
+        const ImGuiPlotData& imagePlots,
+        const ImGuiPlotData& depthPlots,
         int& maxDepth,
         int& exposure,
         int& analogGain,

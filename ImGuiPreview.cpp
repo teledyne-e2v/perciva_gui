@@ -556,6 +556,10 @@ ImGuiPreviewResult ImGuiPreview::Render(
     double depthStdDev,
     double depthMin,
     double depthMax,
+    double imageMean,
+    double imageStdDev,
+    double imageMin,
+    double imageMax,
     int& maxDepth,
     int& exposure,
     int& analogGain,
@@ -747,7 +751,7 @@ ImGuiPreviewResult ImGuiPreview::Render(
         state.AddLog("Image blend set to " + std::to_string(alpha) + "%.");
     }
     ImGui::Spacing();
-    ImGui::BeginChild("Depth result", ImVec2(0.0f, 145.0f), true);
+    ImGui::BeginChild("Depth result", ImVec2(0.0f, 230.0f), true);
     ImGui::TextUnformatted(roiEnabled ? "Source: ROI" : "Source: full image");
     ImGui::Spacing();
     ImGui::TextUnformatted("Depth result:");
@@ -769,6 +773,22 @@ ImGuiPreviewResult ImGuiPreview::Render(
     else
     {
         ImGui::TextUnformatted("Depth statistics unavailable");
+    }
+    ImGui::Spacing();
+    ImGui::TextUnformatted("Image result:");
+    if (std::isfinite(imageMean) && std::isfinite(imageStdDev) &&
+        std::isfinite(imageMin) && std::isfinite(imageMax))
+    {
+        ImGui::Text("Mean level: %.1f", imageMean);
+        ImGui::Text("Std dev: %.1f", imageStdDev);
+        ImGui::Text(
+            "Min / max: %.1f / %.1f",
+            imageMin,
+            imageMax);
+    }
+    else
+    {
+        ImGui::TextUnformatted("Image statistics unavailable");
     }
     ImGui::EndChild();
     ImGui::EndChild();
@@ -846,7 +866,7 @@ ImGuiPreviewResult ImGuiPreview::Render(
                 roiSelectionActive = false;
                 state.roiMovingExisting = false;
                 roiColor = cv::Scalar(0, 255, 0);
-                state.AddLog("ROI removed; depth calculation uses the whole image.");
+                state.AddLog("ROI removed; depth and image calculations use the whole image.");
             }
             else if (!roiSelectionActive && imageClicked)
             {

@@ -30,6 +30,7 @@
 #include <atomic>
 #include <filesystem>
 #include <limits>
+#include <cmath>
 
 #include "NodeMapInfo.h"
 #include "FeatureControl.h"
@@ -345,6 +346,10 @@ int AcquireImages(CameraPtr pCam, INodeMap& nodeMap, INodeMap& nodeMapTLDevice, 
     double depthStdDev = std::numeric_limits<double>::quiet_NaN();
     double depthMin = std::numeric_limits<double>::quiet_NaN();
     double depthMax = std::numeric_limits<double>::quiet_NaN();
+    double imageMean = std::numeric_limits<double>::quiet_NaN();
+    double imageStdDev = std::numeric_limits<double>::quiet_NaN();
+    double imageMin = std::numeric_limits<double>::quiet_NaN();
+    double imageMax = std::numeric_limits<double>::quiet_NaN();
     bool denseDepthMode = false;
     ImGuiPreview preview;
     bool previewInitialized = false;
@@ -400,6 +405,10 @@ int AcquireImages(CameraPtr pCam, INodeMap& nodeMap, INodeMap& nodeMapTLDevice, 
             depthStdDev,
             depthMin,
             depthMax,
+            imageMean,
+            imageStdDev,
+            imageMin,
+            imageMax,
             maxDepth_value,
             exposure_value,
             again_value,
@@ -594,7 +603,55 @@ int AcquireImages(CameraPtr pCam, INodeMap& nodeMap, INodeMap& nodeMapTLDevice, 
                     depthMax = std::numeric_limits<double>::quiet_NaN();
                 }
 
-                // std::cout << "Mean: " << depthMean << "\n";
+                if (!matImage.empty())
+                {
+                    imageMean = std::numeric_limits<double>::quiet_NaN();
+                    imageStdDev = std::numeric_limits<double>::quiet_NaN();
+                    imageMin = std::numeric_limits<double>::quiet_NaN();
+                    imageMax = std::numeric_limits<double>::quiet_NaN();
+
+                    const cv::Rect imageBounds(0, 0, matImage.cols, matImage.rows);
+                    cv::Rect imageRegion = imageBounds;
+                    if (roiEnabled)
+                    {
+                        imageRegion = cv::Rect();
+                        if (!matDepth.empty())
+                        {
+                            const cv::Rect depthBounds(0, 0, matDepth.cols, matDepth.rows);
+                            const cv::Rect depthRegion = roi & depthBounds;
+                            if (!depthRegion.empty())
+                            {
+                                const double scaleX =
+                                    static_cast<double>(matImage.cols) / matDepth.cols;
+                                const double scaleY =
+                                    static_cast<double>(matImage.rows) / matDepth.rows;
+                                const int left = static_cast<int>(
+                                    std::floor(depthRegion.x * scaleX));
+                                const int top = static_cast<int>(
+                                    std::floor(depthRegion.y * scaleY));
+                                const int right = static_cast<int>(
+                                    std::ceil((depthRegion.x + depthRegion.width) * scaleX));
+                                const int bottom = static_cast<int>(
+                                    std::ceil((depthRegion.y + depthRegion.height) * scaleY));
+                                imageRegion = cv::Rect(
+                                    left,
+                                    top,
+                                    right - left,
+                                    bottom - top) & imageBounds;
+                            }
+                        }
+                    }
+                    if (!imageRegion.empty())
+                    {
+                        const cv::Mat imageForStatistics = matImage(imageRegion);
+                        cv::Scalar mean;
+                        cv::Scalar stdDev;
+                        cv::meanStdDev(imageForStatistics, mean, stdDev);
+                        imageMean = mean[0];
+                        imageStdDev = stdDev[0];
+                        cv::minMaxLoc(imageForStatistics, &imageMin, &imageMax);
+                    }
+                }
 
                 if(measMode_value == 1) {
                     depth = static_cast<float>((backDist_value / 10.0) - depthMean);
@@ -629,7 +686,7 @@ int AcquireImages(CameraPtr pCam, INodeMap& nodeMap, INodeMap& nodeMapTLDevice, 
                     }
                 }
 
-                // Rescale images
+                // Rescale images for display
                 cv::resize(colorImage, colorImage, cv::Size(colorImage.size().width * roi_scale/ 4, colorImage.size().height * roi_scale/ 4));
                 cv::resize(colorDepth, colorDepth, cv::Size(colorDepth.size().width * roi_scale, colorDepth.size().height * roi_scale));
                 if(alpha == 0.0)
